@@ -68,6 +68,10 @@ public final class JsonParser {
         }
         while (pos < input.length()) {
             skipWhitespace();
+            if (peek('}')) {
+                pos++;
+                return map;
+            }
             String key = readString();
             skipWhitespace();
             expect(':');
@@ -95,6 +99,11 @@ public final class JsonParser {
             return list;
         }
         while (pos < input.length()) {
+            skipWhitespace();
+            if (peek(']')) {
+                pos++;
+                return list;
+            }
             list.add(readValue());
             skipWhitespace();
             if (peek(',')) {
@@ -175,6 +184,9 @@ public final class JsonParser {
             }
         }
         String raw = input.substring(start, pos);
+        if (raw.isEmpty()) {
+            throw new IllegalArgumentException("Unexpected char '" + input.charAt(pos) + "' at offset " + pos);
+        }
         if (raw.contains(".") || raw.contains("e") || raw.contains("E")) {
             return Double.parseDouble(raw);
         }
@@ -182,8 +194,29 @@ public final class JsonParser {
     }
 
     private void skipWhitespace() {
-        while (pos < input.length() && Character.isWhitespace(input.charAt(pos))) {
-            pos++;
+        while (pos < input.length()) {
+            char c = input.charAt(pos);
+            if (Character.isWhitespace(c)) {
+                pos++;
+            } else if (c == '/' && pos + 1 < input.length()) {
+                char next = input.charAt(pos + 1);
+                if (next == '/') {
+                    pos += 2;
+                    while (pos < input.length() && input.charAt(pos) != '\n') {
+                        pos++;
+                    }
+                } else if (next == '*') {
+                    pos += 2;
+                    while (pos + 1 < input.length() && !(input.charAt(pos) == '*' && input.charAt(pos + 1) == '/')) {
+                        pos++;
+                    }
+                    pos = Math.min(input.length(), pos + 2);
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
         }
     }
 

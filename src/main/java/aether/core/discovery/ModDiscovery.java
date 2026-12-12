@@ -140,8 +140,17 @@ public final class ModDiscovery {
 
         List<String> dependencies = new ArrayList<>();
         for (String depId : depRanges.keySet()) {
-            if (!depId.equals("minecraft") && !depId.equals("java") && !depId.equals("fabricloader")) {
+            if (!isBuiltinDependency(depId)) {
                 dependencies.add(depId);
+            }
+        }
+
+        List<String> provides = new ArrayList<>();
+        if (root.get("provides") instanceof List<?> providesList) {
+            for (Object item : providesList) {
+                if (item instanceof String s && !s.isBlank()) {
+                    provides.add(s);
+                }
             }
         }
 
@@ -176,7 +185,8 @@ public final class ModDiscovery {
                 Map.copyOf(breaksRanges),
                 Map.copyOf(conflictsRanges),
                 Map.copyOf(adapters),
-                nested
+                nested,
+                List.copyOf(provides)
         );
     }
 
@@ -198,10 +208,29 @@ public final class ModDiscovery {
         Map<String, String> map = new LinkedHashMap<>();
         if (rawObj instanceof Map<?, ?> m) {
             for (Map.Entry<?, ?> e : m.entrySet()) {
-                map.put(String.valueOf(e.getKey()), String.valueOf(e.getValue()));
+                Object val = e.getValue();
+                if (val instanceof List<?> list) {
+                    StringBuilder joined = new StringBuilder();
+                    for (Object item : list) {
+                        if (!joined.isEmpty()) {
+                            joined.append(" || ");
+                        }
+                        joined.append(item);
+                    }
+                    map.put(String.valueOf(e.getKey()), joined.toString());
+                } else {
+                    map.put(String.valueOf(e.getKey()), String.valueOf(val));
+                }
             }
         }
         return map;
+    }
+
+    private static boolean isBuiltinDependency(String modId) {
+        return switch (modId) {
+            case "minecraft", "java", "fabricloader", "mixinextras", "forge", "neoforge", "fml" -> true;
+            default -> false;
+        };
     }
 
     private ModMetadata parseForgeMod(JarFile jar, JarEntry entry, Path jarPath, ModType type, boolean nested) throws IOException {
@@ -321,15 +350,22 @@ public final class ModDiscovery {
         List<ModMetadata> uniqueMods = new ArrayList<>(byId.values());
         uniqueMods.sort(Comparator.comparing(ModMetadata::id));
 
+        Map<String, ModMetadata> resolvedLookup = new HashMap<>(byId);
+        for (ModMetadata mod : uniqueMods) {
+            for (String alias : mod.provides()) {
+                resolvedLookup.putIfAbsent(alias, mod);
+            }
+        }
+
         for (ModMetadata mod : uniqueMods) {
             for (Map.Entry<String, String> e : mod.breaksRanges().entrySet()) {
-                ModMetadata target = byId.get(e.getKey());
+                ModMetadata target = resolvedLookup.get(e.getKey());
                 if (target != null && SemVer.matches(target.version(), e.getValue())) {
                     throw new IllegalStateException("Mod '" + mod.id() + "' breaks '" + target.id() + "' version " + target.version() + " (matches " + e.getValue() + ")");
                 }
             }
             for (Map.Entry<String, String> e : mod.conflictsRanges().entrySet()) {
-                ModMetadata target = byId.get(e.getKey());
+                ModMetadata target = resolvedLookup.get(e.getKey());
                 if (target != null && SemVer.matches(target.version(), e.getValue())) {
                     throw new IllegalStateException("Mod '" + mod.id() + "' conflicts with '" + target.id() + "' version " + target.version());
                 }
@@ -337,11 +373,11 @@ public final class ModDiscovery {
         }
 
         Map<String, Integer> inDegree = new HashMap<>();
-        Map<String, List<String>> dependents = new HashMap<>();
+        Map<String, Set<String>> dependents = new HashMap<>();
         for (ModMetadata mod : uniqueMods) {
             inDegree.putIfAbsent(mod.id(), 0);
             for (String dep : mod.dependencies()) {
-                ModMetadata depMeta = byId.get(dep);
+                ModMetadata depMeta = resolvedLookup.get(dep);
                 if (depMeta == null) {
                     throw new IllegalStateException("Mod '" + mod.id() + "' requires missing dependency '" + dep + "'");
                 }
@@ -349,8 +385,9 @@ public final class ModDiscovery {
                 if (!reqRange.startsWith("[") && !reqRange.startsWith("(") && !SemVer.matches(depMeta.version(), reqRange)) {
                     throw new IllegalStateException("Mod '" + mod.id() + "' requires '" + dep + "' " + reqRange + " but found " + depMeta.version());
                 }
-                dependents.computeIfAbsent(dep, _ -> new ArrayList<>()).add(mod.id());
-                inDegree.merge(mod.id(), 1, Integer::sum);
+                if (!depMeta.id().equals(mod.id()) && dependents.computeIfAbsent(depMeta.id(), _ -> new HashSet<>()).add(mod.id())) {
+                    inDegree.merge(mod.id(), 1, Integer::sum);
+                }
             }
         }
 
@@ -369,7 +406,7 @@ public final class ModDiscovery {
                 continue;
             }
             ordered.add(byId.get(current));
-            for (String next : dependents.getOrDefault(current, List.of())) {
+            for (String next : dependents.getOrDefault(current, Set.of())) {
                 int remaining = inDegree.merge(next, -1, Integer::sum);
                 if (remaining == 0) {
                     ready.add(next);
