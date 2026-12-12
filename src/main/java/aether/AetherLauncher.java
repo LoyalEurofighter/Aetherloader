@@ -183,16 +183,26 @@ public final class AetherLauncher {
             String entrypoint = rawEntrypoint;
             int sep = rawEntrypoint.indexOf("::");
             if (sep > 0) {
-                adapterKey = rawEntrypoint.substring(0, sep);
-                entrypoint = rawEntrypoint.substring(sep + 2);
+                String candidateLeft = rawEntrypoint.substring(0, sep);
+                if (mod.languageAdapters().containsKey(candidateLeft)) {
+                    adapterKey = candidateLeft;
+                    entrypoint = rawEntrypoint.substring(sep + 2);
+                }
             }
-            Class<?> clazz = Class.forName(entrypoint, true, classLoader);
+
             Object instance;
-            if (adapterKey != null && mod.languageAdapters().containsKey(adapterKey)) {
+            if (adapterKey != null) {
                 Class<?> adapterCls = Class.forName(mod.languageAdapters().get(adapterKey), true, classLoader);
                 var adapter = (net.fabricmc.loader.api.LanguageAdapter) adapterCls.getDeclaredConstructor().newInstance();
                 instance = adapter.create(provider, entrypoint, Object.class);
+            } else if (entrypoint.contains("::")) {
+                int memberSep = entrypoint.indexOf("::");
+                String targetClassName = entrypoint.substring(0, memberSep);
+                String memberName = entrypoint.substring(memberSep + 2);
+                Class<?> targetClass = Class.forName(targetClassName, true, classLoader);
+                instance = resolveMemberEntrypoint(targetClass, memberName);
             } else {
+                Class<?> clazz = Class.forName(entrypoint, true, classLoader);
                 instance = clazz.getDeclaredConstructor().newInstance();
             }
             FabricLoader.getInstance().registerEntrypoint("main", instance, provider);
@@ -214,6 +224,30 @@ public final class AetherLauncher {
                 throw new IllegalStateException("Fabric entrypoint " + entrypoint + " does not implement ModInitializer");
             }
         }
+    }
+
+    private Object resolveMemberEntrypoint(Class<?> targetClass, String memberName) throws Exception {
+        for (java.lang.reflect.Method method : targetClass.getDeclaredMethods()) {
+            if (method.getName().equals(memberName) && method.getParameterCount() == 0) {
+                method.setAccessible(true);
+                Object owner = java.lang.reflect.Modifier.isStatic(method.getModifiers())
+                        ? null
+                        : targetClass.getDeclaredConstructor().newInstance();
+                return (net.fabricmc.api.ModInitializer) () -> {
+                    try {
+                        method.invoke(owner);
+                    } catch (Exception e) {
+                        throw new RuntimeException("Failed invoking method entrypoint " + targetClass.getName() + "::" + memberName, e);
+                    }
+                };
+            }
+        }
+        java.lang.reflect.Field field = targetClass.getDeclaredField(memberName);
+        field.setAccessible(true);
+        Object owner = java.lang.reflect.Modifier.isStatic(field.getModifiers())
+                ? null
+                : targetClass.getDeclaredConstructor().newInstance();
+        return field.get(owner);
     }
 
     private void bootForgeMod(ModMetadata mod, ClassLoader classLoader) throws Exception {
