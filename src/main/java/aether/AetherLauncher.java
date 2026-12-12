@@ -14,6 +14,12 @@ import aether.core.mapping.MappingTable;
 import aether.core.mixin.MixinEngine;
 import aether.runtime.HybridEventBus;
 import aether.runtime.UnifiedRegistry;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.api.DedicatedServerModInitializer;
+import net.fabricmc.api.EnvType;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraftforge.eventbus.api.IEventBus;
+import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 
 import java.lang.reflect.Method;
 import java.nio.file.Files;
@@ -53,6 +59,9 @@ public final class AetherLauncher {
         BytecodeDiskCache diskCache = new BytecodeDiskCache(config.cacheDir());
         FabricLoaderApi.getInstance().attachRuntime(registry, eventBus, mixinEngine);
         ForgeEventBus.get().attachRuntime(registry, eventBus);
+        EnvType envType = config.side() == BootstrapConfig.Side.SERVER ? EnvType.SERVER : EnvType.CLIENT;
+        FabricLoader.getInstance().reset(envType);
+        FMLJavaModLoadingContext.get().attachBus(IEventBus.wrap(eventBus));
 
         long t0 = System.nanoTime();
         ModDiscovery discovery = new ModDiscovery();
@@ -69,11 +78,12 @@ public final class AetherLauncher {
 
             for (ModMetadata mod : mods) {
                 FabricLoaderApi.getInstance().markModLoaded(mod.id());
+                FabricLoader.getInstance().registerMod(mod.id(), mod.name(), mod.version());
             }
 
             for (ModMetadata mod : mods) {
                 if (mod.type() == ModType.FABRIC) {
-                    bootFabricMod(mod, classLoader);
+                    bootFabricMod(mod, classLoader, envType);
                 } else {
                     bootForgeMod(mod, classLoader);
                 }
@@ -106,11 +116,17 @@ public final class AetherLauncher {
         mainMethod.invoke(null, (Object) argsArray);
     }
 
-    private void bootFabricMod(ModMetadata mod, ClassLoader classLoader) throws Exception {
+    private void bootFabricMod(ModMetadata mod, ClassLoader classLoader, EnvType envType) throws Exception {
         for (String entrypoint : mod.entrypoints()) {
             Class<?> clazz = Class.forName(entrypoint, true, classLoader);
             Object instance = clazz.getDeclaredConstructor().newInstance();
-            if (instance instanceof ModInitializer initializer) {
+            if (instance instanceof net.fabricmc.api.ModInitializer realInit) {
+                realInit.onInitialize();
+            } else if (instance instanceof ClientModInitializer clientInit && envType == EnvType.CLIENT) {
+                clientInit.onInitializeClient();
+            } else if (instance instanceof DedicatedServerModInitializer serverInit && envType == EnvType.SERVER) {
+                serverInit.onInitializeServer();
+            } else if (instance instanceof ModInitializer initializer) {
                 initializer.onInitialize();
             } else {
                 throw new IllegalStateException("Fabric entrypoint " + entrypoint + " does not implement ModInitializer");
@@ -121,8 +137,9 @@ public final class AetherLauncher {
     private void bootForgeMod(ModMetadata mod, ClassLoader classLoader) throws Exception {
         for (String entrypoint : mod.entrypoints()) {
             Class<?> clazz = Class.forName(entrypoint, true, classLoader);
-            Mod annotation = clazz.getAnnotation(Mod.class);
-            if (annotation == null) {
+            boolean hasForgeMod = clazz.isAnnotationPresent(net.minecraftforge.fml.common.Mod.class)
+                    || clazz.isAnnotationPresent(Mod.class);
+            if (!hasForgeMod) {
                 throw new IllegalStateException("Forge entrypoint " + entrypoint + " is missing @Mod annotation");
             }
             clazz.getDeclaredConstructor().newInstance();

@@ -2,12 +2,17 @@ package aether.core.discovery;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.classfile.Annotation;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassModel;
+import java.lang.classfile.attribute.RuntimeVisibleAnnotationsAttribute;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -168,8 +173,40 @@ public final class ModDiscovery {
 
         String id = modId != null ? modId : stripExt(jarPath);
         String name = displayName != null ? displayName : id;
-        List<String> entrypoints = mainClass != null ? List.of(mainClass) : List.of();
+        List<String> entrypoints = mainClass != null ? List.of(mainClass) : scanForForgeModClasses(jar);
         return new ModMetadata(id, name, version, type, jarPath, entrypoints, List.copyOf(dependencies), List.of());
+    }
+
+    private List<String> scanForForgeModClasses(JarFile jar) throws IOException {
+        List<String> found = new ArrayList<>();
+        ClassFile cf = ClassFile.of();
+        Enumeration<JarEntry> entries = jar.entries();
+        while (entries.hasMoreElements()) {
+            JarEntry entry = entries.nextElement();
+            if (entry.isDirectory() || !entry.getName().endsWith(".class")) {
+                continue;
+            }
+            byte[] bytes;
+            try (InputStream in = jar.getInputStream(entry)) {
+                bytes = in.readAllBytes();
+            }
+            ClassModel model = cf.parse(bytes);
+            boolean hasModAnnotation = model.elementStream()
+                    .filter(RuntimeVisibleAnnotationsAttribute.class::isInstance)
+                    .map(RuntimeVisibleAnnotationsAttribute.class::cast)
+                    .flatMap(attr -> attr.annotations().stream())
+                    .map(Annotation::classSymbol)
+                    .anyMatch(sym -> {
+                        String desc = sym.descriptorString();
+                        return desc.equals("Lnet/minecraftforge/fml/common/Mod;")
+                                || desc.equals("Laether/bridge/forge/Mod;");
+                    });
+            if (hasModAnnotation) {
+                String className = entry.getName().substring(0, entry.getName().length() - 6).replace('/', '.');
+                found.add(className);
+            }
+        }
+        return List.copyOf(found);
     }
 
     private List<ModMetadata> topologicalSort(List<ModMetadata> mods) {

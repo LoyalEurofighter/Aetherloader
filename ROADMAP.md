@@ -14,12 +14,12 @@ This roadmap defines the concrete, verifiable milestones from the current core e
 
 ---
 
-## Milestone 1 — Real `net.fabricmc.*` & `net.minecraftforge.*` Loader API Shims
+## Milestone 1 — Real `net.fabricmc.*` & `net.minecraftforge.*` Loader API Shims *(Completed)*
 **Goal:** Binary compatibility with real Fabric and Forge mod entrypoints and loader APIs.
-- [ ] Implement `net.fabricmc.api.ModInitializer`, `ClientModInitializer`, `DedicatedServerModInitializer`, `EnvType`, `Environment`
-- [ ] Implement `net.fabricmc.loader.api.FabricLoader`, `ModContainer`, `ModMetadata`, `Version`
-- [ ] Implement `net.minecraftforge.fml.common.Mod`, `FMLJavaModLoadingContext`, `net.minecraftforge.eventbus.api.IEventBus`, `Event`, `SubscribeEvent`
-- [ ] Support `@Mod` annotation scanning directly from JAR bytecode (so Forge mods don't need a custom `mainClass` field in `mods.toml`)
+- [x] Implement `net.fabricmc.api.ModInitializer`, `ClientModInitializer`, `DedicatedServerModInitializer`, `EnvType`, `Environment`
+- [x] Implement `net.fabricmc.loader.api.FabricLoader`, `ModContainer`, `ModMetadata`, `Version`
+- [x] Implement `net.minecraftforge.fml.common.Mod`, `FMLJavaModLoadingContext`, `net.minecraftforge.eventbus.api.IEventBus`, `Event`, `SubscribeEvent`
+- [x] Support `@Mod` annotation scanning directly from JAR bytecode (so Forge mods don't need a custom `mainClass` field in `mods.toml`)
 - **Pass/Fail Gate:** Boot unmodified 1.20.1 Fabric and Forge test mods compiled against real `net.fabricmc.*` and `net.minecraftforge.*` imports.
 
 ---
