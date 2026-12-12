@@ -17,12 +17,18 @@ public final class HybridEventBus {
     }
 
     public <T> void post(T event) {
-        List<Consumer<Object>> handlers = listeners.get(event.getClass());
-        if (handlers == null) {
+        if (event == null) {
             return;
         }
-        for (Consumer<Object> handler : handlers) {
-            handler.accept(event);
+        Class<?> current = event.getClass();
+        while (current != null && current != Object.class) {
+            List<Consumer<Object>> handlers = listeners.get(current);
+            if (handlers != null) {
+                for (Consumer<Object> handler : handlers) {
+                    handler.accept(event);
+                }
+            }
+            current = current.getSuperclass();
         }
     }
 }

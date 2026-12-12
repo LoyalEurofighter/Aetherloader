@@ -27,4 +27,5 @@ java -cp "$OUT:$TEST_OUT" aether.test.Milestones5To6Test
 java -cp "$OUT:$TEST_OUT" aether.test.PhaseATest
 java -cp "$OUT:$TEST_OUT" aether.test.PhaseBTest
 java -cp "$OUT:$TEST_OUT" aether.test.PhaseCTest
+java -cp "$OUT:$TEST_OUT" aether.test.PhaseDTest
 java -cp "$OUT:$TEST_OUT" aether.bench.ModpackBenchmark

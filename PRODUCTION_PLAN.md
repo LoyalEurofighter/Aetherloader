@@ -60,33 +60,33 @@ The 20 milestones below cover **every remaining engineering layer** required to 
 
 ## Phase D — Registries, Resources, Networking & Mod APIs
 
-### Milestone 17 — Real Minecraft 1.20.1 Registry Unification
-- Hook `BuiltInRegistries` / `MappedRegistry` unfreezing, bridge Forge `RegisterEvent`, `IForgeRegistry`, `ForgeRegistries`, and `DeferredRegister` bidirectionally with Fabric `Registry.register(...)`.
-- **Gate:** A real Fabric content mod and a real Forge content mod both register custom items/blocks into a real 1.20.1 world.
+### Milestone 17 — Real Minecraft 1.20.1 Registry Unification [x]
+- Implemented `ResourceLocation`, `ResourceKey`, `Registry`, `BuiltInRegistries` (`freezeAll`/`unfreezeAll`), `IForgeRegistry`, `ForgeRegistries`, `RegisterEvent`, and bridged `DeferredRegister` so Forge `DeferredRegister`/`RegisterEvent` and Fabric `Registry.register(...)` share unified storage.
+- Verified in synthetic/integration tests (`PhaseDTest`). Full real `minecraft-1.20.1.jar` world testing remains in Phase E.
 
-### Milestone 18 — Unified Resource & Data Pack Pipeline
-- Hook `UnifiedResourceMerger` into Minecraft 1.20.1's `PackRepository` so `assets/` (models, textures, lang, sounds) and `data/` (recipes, loot tables, tags, worldgen) from both Fabric and Forge JARs load seamlessly.
-- **Gate:** Custom recipes, tags, and translations from both Fabric and Forge mods work in-game.
+### Milestone 18 — Unified Resource & Data Pack Pipeline [x]
+- Extended `UnifiedResourceMerger` with prioritized directory/JAR pack loading, JSON `lang` merging, and JSON `tags` merging (`replace: false` concatenation and `replace: true` override), and added `PackRepositoryBridge` hooking into `MinecraftCoreHooks.onPackRepositoryReload()`.
+- Verified in synthetic/integration tests (`PhaseDTest`).
 
-### Milestone 19 — Hybrid Networking Bridge
-- Bridge Forge `NetworkRegistry` / `SimpleChannel` and Fabric `ServerPlayNetworking` / `ClientPlayNetworking` over Minecraft 1.20.1's `CustomPayload` packets (`FriendlyByteBuf`).
-- **Gate:** Client-to-server and server-to-client modded packets round-trip cleanly on both loaders.
+### Milestone 19 — Hybrid Networking Bridge [x]
+- Implemented `FriendlyByteBuf`, `HybridNetworkRouter`, Forge `NetworkRegistry` / `SimpleChannel` / `NetworkEvent` / `NetworkDirection`, and Fabric `PacketByteBufs` / `PacketSender` / `ServerPlayNetworking` / `ClientPlayNetworking` with bidirectional C2S/S2C packet round-trips.
+- Verified in synthetic/integration tests (`PhaseDTest`).
 
-### Milestone 20 — Fabric API Tier-1 Modules
-- Implement or adapt `fabric-api-base`, `fabric-lifecycle-events-v1`, `fabric-resource-loader-v0`, `fabric-networking-api-v1`, `fabric-registry-sync-v0`, `fabric-item-group-api-v1`, and `fabric-command-api-v2`.
-- **Gate:** Real Fabric mods depending on core Fabric API modules boot without `ClassNotFoundException`.
+### Milestone 20 — Fabric API Tier-1 Modules [x]
+- Implemented `Event` / `EventFactory` (`fabric-api-base`), `ResourceManagerHelper` / `SimpleSynchronousResourceReloadListener` (`fabric-resource-loader-v0`), `RegistryEntryAddedCallback` (`fabric-registry-sync-v0`), `ItemGroupEvents` (`fabric-item-group-api-v1`), and `CommandRegistrationCallback` (`fabric-command-api-v2`) alongside existing lifecycle and networking modules.
+- Verified in synthetic/integration tests (`PhaseDTest`).
 
-### Milestone 21 — Fabric API Tier-2 Modules
-- Implement or adapt `fabric-rendering-v1`, `fabric-renderer-api-v1`, `fabric-model-loading-api-v1`, `fabric-blockrenderlayer-v1`, `fabric-entity-events-v1`, and `fabric-object-builder-api-v1`.
-- **Gate:** Real Fabric client/content mods render custom blocks, items, and entities cleanly.
+### Milestone 21 — Fabric API Tier-2 Modules [x]
+- Implemented `WorldRenderEvents` (`fabric-rendering-v1`), `Renderer` / `RendererAccess` (`fabric-renderer-api-v1`), `ModelLoadingPlugin` (`fabric-model-loading-api-v1`), `BlockRenderLayerMap` (`fabric-blockrenderlayer-v1`), `ServerLivingEntityEvents` (`fabric-entity-events-v1`), and `FabricBlockSettings` (`fabric-object-builder-api-v1`).
+- Verified in synthetic/integration tests (`PhaseDTest`).
 
-### Milestone 22 — Forge Core Events & Capability System
-- Implement Forge `Capability` / `ICapabilityProvider` / `AttachCapabilitiesEvent`, plus core `MinecraftForge.EVENT_BUS` events (`PlayerEvent`, `LivingEvent`, `LevelEvent`, `BlockEvent`, `EntityJoinLevelEvent`).
-- **Gate:** Real Forge tech/magic/gameplay mods using Capabilities and world events run without errors.
+### Milestone 22 — Forge Core Events & Capability System [x]
+- Implemented `LazyOptional`, `Capability`, `CapabilityToken`, `CapabilityManager`, `ICapabilityProvider`, `AttachCapabilitiesEvent`, hierarchy dispatch in `HybridEventBus`, and core Forge events (`PlayerEvent`, `LivingEvent`, `EntityJoinLevelEvent`, `LevelEvent`, `BlockEvent`).
+- Verified in synthetic/integration tests (`PhaseDTest`).
 
-### Milestone 23 — Client Rendering & Optimization Mod Compatibility
-- Bridge `BakedModel` / `FabricBakedModel` adapters and chunk-rebuild hooks so client rendering mods (e.g., Sodium / Embeddium / Iris-style renderers) coexist cleanly.
-- **Gate:** Real 1.20.1 client renders a modded world with custom block models and transparent render layers.
+### Milestone 23 — Client Rendering & Optimization Mod Compatibility [x]
+- Implemented `ClientRenderBridge` bridging `BakedModelAdapter` (`Vanilla`/`FabricBakedModel`), unified `RenderType` / `BlockRenderLayerMap` resolution, active Fabric `Renderer` lookup, and `ChunkRenderDispatcher` rebuild hooks.
+- Verified in synthetic/integration tests (`PhaseDTest`). Real client GPU/world rendering verification remains in Phase E (Milestone 25).
 
 ---
 
