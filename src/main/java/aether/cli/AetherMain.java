@@ -4,11 +4,18 @@ import aether.AetherLauncher;
 import aether.BootstrapConfig;
 import aether.core.profile.StartupProfiler;
 
+import java.nio.file.Path;
+
 public final class AetherMain {
 
     public static void main(String[] args) throws Exception {
         if (args.length == 0 || hasHelpFlag(args)) {
             printUsage();
+            return;
+        }
+        String installTarget = findOption(args, "--install");
+        if (installTarget != null) {
+            runInstaller(args, installTarget);
             return;
         }
         BootstrapConfig config = BootstrapConfig.parseArgs(args);
@@ -23,6 +30,39 @@ public final class AetherMain {
                     report.remappedClasses(),
                     (report.discoveryNanos() + report.indexNanos() + report.initNanos()) / 1_000_000.0);
         }
+    }
+
+    private static void runInstaller(String[] args, String target) throws Exception {
+        String mcVersion = findOption(args, "--mc-version");
+        String outputOpt = findOption(args, "--output");
+        String loaderJarOpt = findOption(args, "--loader-jar");
+        Path outputDir = Path.of(outputOpt != null ? outputOpt : ".");
+        Path loaderJar = loaderJarOpt != null ? Path.of(loaderJarOpt) : detectSelfJar();
+
+        AetherInstaller.InstallResult result = switch (target.toLowerCase()) {
+            case "official" -> AetherInstaller.installOfficial(outputDir, mcVersion, loaderJar);
+            case "prism", "multimc" -> AetherInstaller.installPrismOrMultiMc(outputDir, mcVersion, loaderJar);
+            default -> throw new IllegalArgumentException("Unsupported --install target: " + target);
+        };
+        System.out.printf("[AetherInstaller] Installed %s profile at %s%n", result.target(), result.primaryConfig());
+    }
+
+    private static Path detectSelfJar() {
+        try {
+            Path p = Path.of(AetherMain.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            return p.toString().endsWith(".jar") ? p : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String findOption(String[] args, String flag) {
+        for (int i = 0; i < args.length - 1; i++) {
+            if (flag.equals(args[i])) {
+                return args[i + 1];
+            }
+        }
+        return null;
     }
 
     private static boolean hasHelpFlag(String[] args) {
@@ -48,6 +88,11 @@ public final class AetherMain {
                     [--natives-dir <dir>] \\
                     [--mappings <tiny-v2.tiny>] \\
                     [-- <pass-through minecraft args...>]
+                  java -cp build/classes aether.cli.AetherMain \\
+                    --install official|prism|multimc \\
+                    --output <dir> \\
+                    [--mc-version 1.20.1] \\
+                    [--loader-jar <aether-loader.jar>]
                 """);
     }
 }
