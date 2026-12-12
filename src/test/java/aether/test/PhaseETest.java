@@ -10,6 +10,7 @@ import aether.core.discovery.ModType;
 import aether.core.discovery.ParallelModInitializer;
 import aether.core.hooks.MinecraftCoreHooks;
 import aether.core.json.JsonParser;
+import aether.core.mapping.MappingTable;
 import aether.core.memory.MemoryDeduplicator;
 import aether.runtime.ClientRenderBridge;
 import aether.runtime.PackRepositoryBridge;
@@ -182,10 +183,55 @@ public final class PhaseETest {
     }
 
     public static void main(String[] args) throws Exception {
+        testTinyV1AndReverseMappings();
         testMilestone24DedicatedServerHarness();
         testMilestone25ClientHarness();
         testMilestone26WholeJarCacheDedupParallelAndInstaller();
-        System.out.println("PASS: PhaseETest (M24 server harness, M25 client harness, M26 cache/dedup/parallel/installer) passed");
+        System.out.println("PASS: PhaseETest (Tiny v1 + reverse, M24 server harness, M25 client harness, M26 cache/dedup/parallel/installer) passed");
+    }
+
+    private static void testTinyV1AndReverseMappings() throws Exception {
+        String tinyV1 = """
+                v1\tofficial\tintermediary
+                CLASS\ta\tnet/minecraft/class_7833
+                CLASS\taaa\tnet/minecraft/class_1269
+                FIELD\ta\tLa;\ta\tfield_40713
+                METHOD\ta\t(Laaa;)La;\tb\tmethod_46349
+                """;
+        MappingTable forward = MappingTable.parseTinyV1(tinyV1);
+        assertTrue("official".equals(forward.sourceNamespace()), "Expected official source namespace");
+        assertTrue("intermediary".equals(forward.targetNamespace()), "Expected intermediary target namespace");
+        assertTrue("net/minecraft/class_7833".equals(forward.remapClass("a")), "Forward class remap failed");
+        assertTrue("field_40713".equals(forward.remapField("a", "a", "La;")), "Forward field remap failed");
+        assertTrue("method_46349".equals(forward.remapMethod("a", "b", "(Laaa;)La;")), "Forward method remap failed");
+
+        MappingTable reversed = forward.reverse();
+        assertTrue("intermediary".equals(reversed.sourceNamespace()), "Reversed source namespace mismatch");
+        assertTrue("official".equals(reversed.targetNamespace()), "Reversed target namespace mismatch");
+        assertTrue("a".equals(reversed.remapClass("net/minecraft/class_7833")), "Reversed class remap failed");
+        assertTrue("aaa".equals(reversed.remapClass("net/minecraft/class_1269")), "Reversed secondary class remap failed");
+        assertTrue("a".equals(reversed.remapField("net/minecraft/class_7833", "field_40713", "Lnet/minecraft/class_7833;")),
+                "Reversed field remap with descriptor failed");
+        assertTrue("b".equals(reversed.remapMethod("net/minecraft/class_7833", "method_46349",
+                "(Lnet/minecraft/class_1269;)Lnet/minecraft/class_7833;")),
+                "Reversed method remap with descriptor failed");
+
+        Path tmpDir = Files.createTempDirectory("aether-tinyv1-jar");
+        try {
+            Path jarPath = tmpDir.resolve("intermediary-test.jar");
+            try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(jarPath))) {
+                jos.putNextEntry(new JarEntry("mappings/mappings.tiny"));
+                jos.write(tinyV1.getBytes(StandardCharsets.UTF_8));
+                jos.closeEntry();
+            }
+            MappingTable fromJar = MappingTable.loadFromPath(jarPath).reverse();
+            assertTrue("a".equals(fromJar.remapClass("net/minecraft/class_7833")), "JAR load + reverse failed");
+            assertTrue("b".equals(fromJar.remapMethod("net/minecraft/class_7833", "method_46349",
+                    "(Lnet/minecraft/class_1269;)Lnet/minecraft/class_7833;")),
+                    "JAR load + reverse method failed");
+        } finally {
+            deleteRecursively(tmpDir);
+        }
     }
 
     private static void testMilestone24DedicatedServerHarness() throws Exception {

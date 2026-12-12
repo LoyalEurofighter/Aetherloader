@@ -63,8 +63,11 @@ public final class AetherLauncher {
 
     public BootReport launchGame(BootstrapConfig config) throws Exception {
         MappingTable mappings = config.mappingsFile() != null && Files.isRegularFile(config.mappingsFile())
-                ? MappingTable.parseTinyV2(Files.readString(config.mappingsFile()))
+                ? MappingTable.loadFromPath(config.mappingsFile())
                 : new MappingTable();
+        if ("official".equals(mappings.sourceNamespace()) && "intermediary".equals(mappings.targetNamespace())) {
+            mappings = mappings.reverse();
+        }
         return launchInternal(config, mappings);
     }
 
