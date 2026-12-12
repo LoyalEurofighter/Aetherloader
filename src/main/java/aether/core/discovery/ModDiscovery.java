@@ -34,7 +34,10 @@ import java.util.stream.Stream;
 
 public final class ModDiscovery {
 
-    private static final Pattern TOML_KV = Pattern.compile("^\\s*([A-Za-z0-9_.-]+)\\s*=\\s*\"([^\"]*)\"");
+    private static final Pattern TOML_KV = Pattern.compile(
+            "^\\s*([A-Za-z0-9_.-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|(true|false))");
+    private static final Pattern INLINE_KV = Pattern.compile(
+            "([A-Za-z0-9_.-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')");
 
     public List<ModMetadata> discoverAndSort(Path modsDir) throws IOException {
         return discoverAndSort(modsDir, null);
@@ -235,48 +238,117 @@ public final class ModDiscovery {
 
     private ModMetadata parseForgeMod(JarFile jar, JarEntry entry, Path jarPath, ModType type, boolean nested) throws IOException {
         String content = readEntry(jar, entry);
+        String manifestVersion = null;
+        List<String> mixinConfigs = new ArrayList<>();
+        var manifest = jar.getManifest();
+        if (manifest != null) {
+            var attrs = manifest.getMainAttributes();
+            manifestVersion = attrs.getValue("Implementation-Version");
+            String rawMixins = attrs.getValue("MixinConfigs");
+            if (rawMixins != null && !rawMixins.isBlank()) {
+                for (String item : rawMixins.split(",")) {
+                    String trimmed = item.trim();
+                    if (!trimmed.isEmpty() && !mixinConfigs.contains(trimmed)) {
+                        mixinConfigs.add(trimmed);
+                    }
+                }
+            }
+        }
+
         String modId = null;
         String displayName = null;
         String version = "0.0.0";
         String mainClass = null;
+        List<String> provides = new ArrayList<>();
         List<String> dependencies = new ArrayList<>();
         Map<String, String> depRanges = new LinkedHashMap<>();
-        boolean inDependencySection = false;
+
+        String section = "";
         String pendingDepId = null;
         String pendingRange = "*";
+        boolean pendingMandatory = true;
+        boolean primaryModBlockSeen = false;
+        boolean inSecondaryModBlock = false;
 
         for (String rawLine : content.split("\n")) {
-            String line = rawLine.trim();
-            if (line.startsWith("[[dependencies")) {
-                if (inDependencySection && pendingDepId != null) {
+            String line = stripTomlComment(rawLine).trim();
+            if (line.isEmpty()) {
+                continue;
+            }
+            if (line.startsWith("[")) {
+                if ("deps".equals(section) && pendingDepId != null && pendingMandatory && !isBuiltinDependency(pendingDepId)) {
+                    if (!dependencies.contains(pendingDepId)) {
+                        dependencies.add(pendingDepId);
+                    }
                     depRanges.put(pendingDepId, pendingRange);
                 }
-                inDependencySection = true;
                 pendingDepId = null;
                 pendingRange = "*";
-                continue;
-            }
-            if (line.startsWith("[[mods]]")) {
-                if (inDependencySection && pendingDepId != null) {
-                    depRanges.put(pendingDepId, pendingRange);
+                pendingMandatory = true;
+                if (line.startsWith("[[dependencies")) {
+                    section = "deps";
+                } else if (line.startsWith("[[mods]]")) {
+                    section = "mods";
+                    inSecondaryModBlock = primaryModBlockSeen;
+                    primaryModBlockSeen = true;
+                } else if (line.startsWith("[[mixins]]")) {
+                    section = "mixins";
+                } else {
+                    section = "other";
                 }
-                inDependencySection = false;
                 continue;
             }
+
+            if (line.contains("{") && line.contains("modId") && section.isEmpty()) {
+                Matcher inline = INLINE_KV.matcher(line);
+                while (inline.find()) {
+                    String k = inline.group(1);
+                    String v = inline.group(2) != null ? inline.group(2) : inline.group(3);
+                    if ("modId".equals(k) && modId == null) {
+                        modId = v;
+                    } else if ("displayName".equals(k) && displayName == null) {
+                        displayName = v;
+                    } else if ("version".equals(k) && "0.0.0".equals(version)) {
+                        version = v;
+                    } else if ("mainClass".equals(k) && mainClass == null) {
+                        mainClass = v;
+                    }
+                }
+                continue;
+            }
+
             Matcher m = TOML_KV.matcher(line);
             if (!m.find()) {
                 continue;
             }
             String key = m.group(1);
-            String val = m.group(2);
-            if (inDependencySection) {
-                if (key.equals("modId") && !val.equals("minecraft") && !val.equals("forge") && !val.equals("neoforge")) {
-                    pendingDepId = val;
-                    dependencies.add(val);
-                } else if (key.equals("versionRange")) {
-                    pendingRange = val;
+            String val = m.group(2) != null ? m.group(2) : (m.group(3) != null ? m.group(3) : m.group(4));
+            if (val == null) {
+                continue;
+            }
+            if ("deps".equals(section)) {
+                switch (key) {
+                    case "modId" -> pendingDepId = val;
+                    case "versionRange" -> pendingRange = val;
+                    case "mandatory" -> pendingMandatory = !"false".equalsIgnoreCase(val);
+                    case "type" -> {
+                        if ("optional".equalsIgnoreCase(val) || "discouraged".equalsIgnoreCase(val)) {
+                            pendingMandatory = false;
+                        }
+                    }
+                    default -> {}
                 }
-            } else {
+            } else if ("mixins".equals(section)) {
+                if ("config".equals(key) && !mixinConfigs.contains(val)) {
+                    mixinConfigs.add(val);
+                }
+            } else if ("mods".equals(section) || section.isEmpty()) {
+                if (inSecondaryModBlock) {
+                    if ("modId".equals(key) && !val.equals(modId) && !provides.contains(val)) {
+                        provides.add(val);
+                    }
+                    continue;
+                }
                 switch (key) {
                     case "modId" -> modId = val;
                     case "displayName" -> displayName = val;
@@ -286,14 +358,36 @@ public final class ModDiscovery {
                 }
             }
         }
-        if (inDependencySection && pendingDepId != null) {
+        if ("deps".equals(section) && pendingDepId != null && pendingMandatory && !isBuiltinDependency(pendingDepId)) {
+            if (!dependencies.contains(pendingDepId)) {
+                dependencies.add(pendingDepId);
+            }
             depRanges.put(pendingDepId, pendingRange);
         }
 
+        if ("${file.jarVersion}".equals(version) || version.contains("${")) {
+            version = (manifestVersion != null && !manifestVersion.isBlank()) ? manifestVersion : "1.0.0";
+        }
         String id = modId != null ? modId : stripExt(jarPath);
         String name = displayName != null ? displayName : id;
         List<String> entrypoints = mainClass != null ? List.of(mainClass) : scanForForgeModClasses(jar);
-        return new ModMetadata(id, name, version, type, jarPath, entrypoints, List.copyOf(dependencies), List.of(), Map.copyOf(depRanges), Map.of(), Map.of(), Map.of(), nested);
+        return new ModMetadata(id, name, version, type, jarPath, entrypoints, List.copyOf(dependencies), List.copyOf(mixinConfigs), Map.copyOf(depRanges), Map.of(), Map.of(), Map.of(), nested, List.copyOf(provides));
+    }
+
+    private static String stripTomlComment(String line) {
+        boolean inDouble = false;
+        boolean inSingle = false;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (c == '"' && !inSingle) {
+                inDouble = !inDouble;
+            } else if (c == '\'' && !inDouble) {
+                inSingle = !inSingle;
+            } else if (c == '#' && !inDouble && !inSingle) {
+                return line.substring(0, i);
+            }
+        }
+        return line;
     }
 
     private List<String> scanForForgeModClasses(JarFile jar) throws IOException {
