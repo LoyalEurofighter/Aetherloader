@@ -24,28 +24,28 @@ This roadmap defines the concrete, verifiable milestones from the current core e
 
 ---
 
-## Milestone 2 — Full 1.20.1 Mapping Chain (Mojang ↔ Intermediary ↔ SRG)
+## Milestone 2 — Full 1.20.1 Mapping Chain (Mojang ↔ Intermediary ↔ SRG) *(Completed)*
 **Goal:** Remap real 1.20.1 Fabric (Intermediary) and Forge (SRG) mod bytecode into a single unified runtime namespace.
-- [ ] Add parsers for 1.20.1 Mojang ProGuard `.txt` and Forge `TSRG2` mappings alongside Tiny v2
-- [ ] Build unified mapping graph (`Intermediary -> Runtime` and `SRG -> Runtime`)
-- [ ] Extend `BytecodeRemapper` to remap class headers, superclasses, interfaces, method/field declarations, annotations, generic signatures, `invokedynamic` lambdas, and Mixin refmaps
+- [x] Add parsers for 1.20.1 Mojang ProGuard `.txt` and Forge `TSRG2` mappings alongside Tiny v2
+- [x] Build unified mapping graph (`Intermediary -> Runtime` and `SRG -> Runtime`)
+- [x] Extend `BytecodeRemapper` to remap class headers, superclasses, interfaces, method/field declarations, annotations, generic signatures, `invokedynamic` lambdas, and Mixin refmaps
 - **Pass/Fail Gate:** Remap real 1.20.1 mod JARs with zero `NoSuchMethodError` or `NoClassDefFoundError` on Minecraft symbols.
 
 ---
 
-## Milestone 3 — Full Mixin, Access Widener & Access Transformer Support
+## Milestone 3 — Full Mixin, Access Widener & Access Transformer Support *(Completed)*
 **Goal:** Run real mods that patch Minecraft classes without conflicts.
-- [ ] Support `@Mixin`, `@Inject` (with `CallbackInfo` / `CallbackInfoReturnable`), `@Redirect`, `@ModifyArg`, `@Shadow`, `@Accessor`, `@Invoker`
-- [ ] Parse and apply Fabric `*.accesswidener` and Forge `META-INF/accesstransformer.cfg` (widening `private`/`final` access flags at class-load time)
-- [ ] Add Mixin conflict detector and deterministic priority ordering
+- [x] Support `@Mixin`, `@Inject` (with `CallbackInfo` / `CallbackInfoReturnable`), `@Redirect`, `@ModifyArg`, `@Shadow`, `@Accessor`, `@Invoker`
+- [x] Parse and apply Fabric `*.accesswidener` and Forge `META-INF/accesstransformer.cfg` (widening `private`/`final` access flags at class-load time)
+- [x] Add Mixin conflict detector and deterministic priority ordering
 - **Pass/Fail Gate:** Boot real 1.20.1 Mixin-heavy mods (e.g., optimization/QoL mods) cleanly on a 1.20.1 server JAR.
 
 ---
 
-## Milestone 4 — Unified Registry, Resource Pack & Tag Bridge
+## Milestone 4 — Unified Registry, Resource Pack & Tag Bridge *(Completed)*
 **Goal:** Let Fabric and Forge content mods register items, blocks, entities, recipes, and textures together.
-- [ ] Bridge Forge `DeferredRegister` / `RegisterEvent` and Fabric `Registry.register(...)` onto Minecraft 1.20.1 registries
-- [ ] Merge `assets/` and `data/` from both Fabric and Forge JARs into Minecraft's `PackRepository`
+- [x] Bridge Forge `DeferredRegister` / `RegisterEvent` and Fabric `Registry.register(...)` onto Minecraft 1.20.1 registries
+- [x] Merge `assets/` and `data/` from both Fabric and Forge JARs into Minecraft's `PackRepository`
 - **Pass/Fail Gate:** A real Fabric content mod and a real Forge content mod both load and register custom items/blocks visible in-game.
 
 ---

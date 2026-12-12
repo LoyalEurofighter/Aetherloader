@@ -7,6 +7,8 @@ import java.lang.classfile.CodeTransform;
 import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
 import java.lang.classfile.instruction.NewObjectInstruction;
+import java.lang.classfile.instruction.NewReferenceArrayInstruction;
+import java.lang.classfile.instruction.TypeCheckInstruction;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.util.concurrent.ConcurrentHashMap;
@@ -69,6 +71,20 @@ public final class BytecodeRemapper {
                     String oldType = newObj.className().asInternalName();
                     String newType = mappings.remapClass(oldType);
                     builder.new_(ClassDesc.ofInternalName(newType));
+                }
+                case TypeCheckInstruction tc -> {
+                    String oldType = tc.type().asInternalName();
+                    String newType = mappings.remapClass(oldType);
+                    if (tc.opcode() == java.lang.classfile.Opcode.CHECKCAST) {
+                        builder.checkcast(ClassDesc.ofInternalName(newType));
+                    } else {
+                        builder.instanceOf(ClassDesc.ofInternalName(newType));
+                    }
+                }
+                case NewReferenceArrayInstruction arr -> {
+                    String oldType = arr.componentType().asInternalName();
+                    String newType = mappings.remapClass(oldType);
+                    builder.anewarray(ClassDesc.ofInternalName(newType));
                 }
                 default -> builder.with(element);
             }

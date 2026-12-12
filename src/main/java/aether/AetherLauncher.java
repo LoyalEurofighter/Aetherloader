@@ -4,6 +4,7 @@ import aether.bridge.fabric.FabricLoaderApi;
 import aether.bridge.fabric.ModInitializer;
 import aether.bridge.forge.ForgeEventBus;
 import aether.bridge.forge.Mod;
+import aether.core.access.AccessWidenerEngine;
 import aether.core.cache.BytecodeDiskCache;
 import aether.core.classloader.AetherClassLoader;
 import aether.core.discovery.ModDiscovery;
@@ -56,6 +57,7 @@ public final class AetherLauncher {
         UnifiedRegistry registry = new UnifiedRegistry();
         HybridEventBus eventBus = new HybridEventBus();
         MixinEngine mixinEngine = new MixinEngine();
+        AccessWidenerEngine accessWidener = new AccessWidenerEngine();
         BytecodeDiskCache diskCache = new BytecodeDiskCache(config.cacheDir());
         FabricLoaderApi.getInstance().attachRuntime(registry, eventBus, mixinEngine);
         ForgeEventBus.get().attachRuntime(registry, eventBus);
@@ -67,10 +69,11 @@ public final class AetherLauncher {
         ModDiscovery discovery = new ModDiscovery();
         List<ModMetadata> mods = discovery.discoverAndSort(config.modsDir());
         mixinEngine.loadMixinConfigs(mods);
+        accessWidener.loadFromMods(mods);
         long t1 = System.nanoTime();
 
         BytecodeRemapper remapper = new BytecodeRemapper(mappings);
-        try (AetherClassLoader classLoader = new AetherClassLoader(AetherLauncher.class.getClassLoader(), remapper, mixinEngine, diskCache)) {
+        try (AetherClassLoader classLoader = new AetherClassLoader(AetherLauncher.class.getClassLoader(), remapper, mixinEngine, accessWidener, diskCache)) {
             classLoader.indexMods(mods);
             classLoader.indexGameJar(config.gameJar());
             classLoader.indexLibraryDir(config.libsDir());

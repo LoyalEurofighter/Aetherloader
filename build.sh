@@ -22,4 +22,5 @@ jar --create --file "$ROOT/build/aether-loader.jar" --main-class aether.cli.Aeth
 echo "[4/4] Running integration tests and 100-mod benchmark..."
 java -cp "$OUT:$TEST_OUT" aether.test.AetherLoaderTest
 java -cp "$OUT:$TEST_OUT" aether.test.Milestone1CompatTest
+java -cp "$OUT:$TEST_OUT" aether.test.Milestones2To4Test
 java -cp "$OUT:$TEST_OUT" aether.bench.ModpackBenchmark

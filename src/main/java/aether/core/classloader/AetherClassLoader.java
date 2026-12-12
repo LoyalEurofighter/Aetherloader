@@ -1,5 +1,6 @@
 package aether.core.classloader;
 
+import aether.core.access.AccessWidenerEngine;
 import aether.core.cache.BytecodeDiskCache;
 import aether.core.discovery.ModMetadata;
 import aether.core.mapping.BytecodeRemapper;
@@ -39,12 +40,20 @@ public final class AetherClassLoader extends ClassLoader implements Closeable {
     private final CopyOnWriteArrayList<JarFile> openJars = new CopyOnWriteArrayList<>();
     private final BytecodeRemapper remapper;
     private final MixinEngine mixinEngine;
+    private final AccessWidenerEngine accessWidener;
     private final BytecodeDiskCache diskCache;
 
-    public AetherClassLoader(ClassLoader parent, BytecodeRemapper remapper, MixinEngine mixinEngine, BytecodeDiskCache diskCache) {
+    public AetherClassLoader(
+            ClassLoader parent,
+            BytecodeRemapper remapper,
+            MixinEngine mixinEngine,
+            AccessWidenerEngine accessWidener,
+            BytecodeDiskCache diskCache
+    ) {
         super("AetherClassLoader", parent);
         this.remapper = remapper;
         this.mixinEngine = mixinEngine;
+        this.accessWidener = accessWidener;
         this.diskCache = diskCache;
     }
 
@@ -130,18 +139,21 @@ public final class AetherClassLoader extends ClassLoader implements Closeable {
         }
         try (InputStream in = location.jarFile().getInputStream(location.entry())) {
             byte[] raw = in.readAllBytes();
-            boolean needsTransform = location.remap() || mixinEngine.hasHooks(name);
+            boolean needsTransform = location.remap() || mixinEngine.hasHooks(name) || accessWidener.affects(name);
             byte[] finalBytes;
             if (!needsTransform) {
                 finalBytes = raw;
             } else {
-                String fingerprint = (location.remap() ? "remap:" : "noremap:") + mixinEngine.fingerprint(name);
+                String fingerprint = (location.remap() ? "remap:" : "noremap:")
+                        + (accessWidener.affects(name) ? "aw:" : "noaw:")
+                        + mixinEngine.fingerprint(name);
                 byte[] cached = diskCache.get(name, raw, fingerprint);
                 if (cached != null) {
                     finalBytes = cached;
                 } else {
                     byte[] step1 = location.remap() ? remapper.remapClassBytes(name, raw) : raw;
-                    finalBytes = mixinEngine.transform(name, step1);
+                    byte[] step2 = accessWidener.transform(name, step1);
+                    finalBytes = mixinEngine.transform(name, step2);
                     diskCache.put(name, raw, fingerprint, finalBytes);
                 }
             }

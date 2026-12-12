@@ -26,11 +26,19 @@ public final class MappingTable {
     }
 
     public String remapMethod(String ownerInternalName, String name, String descriptor) {
-        return methodMappings.getOrDefault(ownerInternalName + "#" + name + descriptor, name);
+        String exact = methodMappings.get(ownerInternalName + "#" + name + descriptor);
+        if (exact != null) {
+            return exact;
+        }
+        return methodMappings.getOrDefault(ownerInternalName + "#" + name + "*", name);
     }
 
     public String remapField(String ownerInternalName, String name, String descriptor) {
-        return fieldMappings.getOrDefault(ownerInternalName + "#" + name + ":" + descriptor, name);
+        String exact = fieldMappings.get(ownerInternalName + "#" + name + ":" + descriptor);
+        if (exact != null) {
+            return exact;
+        }
+        return fieldMappings.getOrDefault(ownerInternalName + "#" + name + ":*", name);
     }
 
     public String remapDescriptor(String descriptor) {
@@ -57,6 +65,12 @@ public final class MappingTable {
         return classMappings.isEmpty() && methodMappings.isEmpty() && fieldMappings.isEmpty();
     }
 
+    public void mergeFrom(MappingTable other) {
+        this.classMappings.putAll(other.classMappings);
+        this.methodMappings.putAll(other.methodMappings);
+        this.fieldMappings.putAll(other.fieldMappings);
+    }
+
     public static MappingTable parseTinyV2(String tinyContent) {
         MappingTable table = new MappingTable();
         String currentClass = null;
@@ -79,6 +93,76 @@ public final class MappingTable {
                 String[] parts = line.trim().split("\t");
                 if (parts.length >= 4) {
                     table.mapField(currentClass, parts[2], parts[1], parts[3]);
+                }
+            }
+        }
+        return table;
+    }
+
+    public static MappingTable parseTsrg2(String tsrgContent) {
+        MappingTable table = new MappingTable();
+        String currentClass = null;
+        for (String rawLine : tsrgContent.split("\n")) {
+            if (rawLine.isBlank() || rawLine.startsWith("tsrg2 ")) {
+                continue;
+            }
+            if (!rawLine.startsWith("\t")) {
+                String[] parts = rawLine.trim().split("\\s+");
+                if (parts.length >= 2) {
+                    currentClass = parts[0];
+                    table.mapClass(parts[0], parts[1]);
+                }
+            } else if (currentClass != null) {
+                String[] parts = rawLine.trim().split("\\s+");
+                if (parts.length >= 3 && parts[1].startsWith("(")) {
+                    table.mapMethod(currentClass, parts[0], parts[1], parts[2]);
+                } else if (parts.length >= 2) {
+                    table.mapField(currentClass, parts[0], "*", parts[1]);
+                }
+            }
+        }
+        return table;
+    }
+
+    public static MappingTable parseProGuard(String proguardContent) {
+        MappingTable table = new MappingTable();
+        String currentObfClass = null;
+        for (String rawLine : proguardContent.split("\n")) {
+            String line = rawLine.trim();
+            if (line.isEmpty() || line.startsWith("#")) {
+                continue;
+            }
+            if (!rawLine.startsWith(" ") && line.endsWith(":") && line.contains(" -> ")) {
+                String[] parts = line.substring(0, line.length() - 1).split(" -> ");
+                if (parts.length == 2) {
+                    String named = parts[0].trim().replace('.', '/');
+                    String obf = parts[1].trim().replace('.', '/');
+                    currentObfClass = obf;
+                    table.mapClass(obf, named);
+                }
+            } else if (currentObfClass != null && line.contains(" -> ")) {
+                String[] parts = line.split(" -> ");
+                if (parts.length == 2) {
+                    String left = parts[0].trim();
+                    String obfName = parts[1].trim();
+                    int colon = left.lastIndexOf(':');
+                    if (colon >= 0) {
+                        left = left.substring(colon + 1).trim();
+                    }
+                    int paren = left.indexOf('(');
+                    if (paren > 0) {
+                        int space = left.lastIndexOf(' ', paren);
+                        if (space > 0) {
+                            String namedMethod = left.substring(space + 1, paren).trim();
+                            table.mapMethod(currentObfClass, obfName, "*", namedMethod);
+                        }
+                    } else {
+                        int space = left.lastIndexOf(' ');
+                        if (space > 0) {
+                            String namedField = left.substring(space + 1).trim();
+                            table.mapField(currentObfClass, obfName, "*", namedField);
+                        }
+                    }
                 }
             }
         }
