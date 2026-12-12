@@ -16,7 +16,12 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.stream.Stream;
@@ -31,7 +36,7 @@ public final class AetherClassLoader extends ClassLoader implements Closeable {
 
     private final ConcurrentHashMap<String, JarLocation> classIndex = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, JarLocation> resourceIndex = new ConcurrentHashMap<>();
-    private final List<JarFile> openJars = new ArrayList<>();
+    private final CopyOnWriteArrayList<JarFile> openJars = new CopyOnWriteArrayList<>();
     private final BytecodeRemapper remapper;
     private final MixinEngine mixinEngine;
     private final BytecodeDiskCache diskCache;
@@ -44,8 +49,21 @@ public final class AetherClassLoader extends ClassLoader implements Closeable {
     }
 
     public void indexMods(List<ModMetadata> mods) throws IOException {
-        for (ModMetadata mod : mods) {
-            indexJar(mod.jarPath(), mod.id(), true);
+        if (mods.isEmpty()) {
+            return;
+        }
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Callable<Void>> tasks = mods.stream()
+                    .map(mod -> (Callable<Void>) () -> {
+                        indexJar(mod.jarPath(), mod.id(), true);
+                        return null;
+                    })
+                    .toList();
+            for (Future<Void> f : executor.invokeAll(tasks)) {
+                f.get();
+            }
+        } catch (Exception e) {
+            throw new IOException("Parallel mod JAR indexing failed", e);
         }
     }
 
@@ -59,14 +77,28 @@ public final class AetherClassLoader extends ClassLoader implements Closeable {
         if (libsDir == null || !Files.isDirectory(libsDir)) {
             return;
         }
+        List<Path> jars;
         try (Stream<Path> stream = Files.walk(libsDir)) {
-            List<Path> jars = stream
+            jars = stream
                     .filter(Files::isRegularFile)
                     .filter(p -> p.getFileName().toString().endsWith(".jar"))
                     .toList();
-            for (Path jar : jars) {
-                indexJar(jar, "lib:" + jar.getFileName(), false);
+        }
+        if (jars.isEmpty()) {
+            return;
+        }
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Callable<Void>> tasks = jars.stream()
+                    .map(jar -> (Callable<Void>) () -> {
+                        indexJar(jar, "lib:" + jar.getFileName(), false);
+                        return null;
+                    })
+                    .toList();
+            for (Future<Void> f : executor.invokeAll(tasks)) {
+                f.get();
             }
+        } catch (Exception e) {
+            throw new IOException("Parallel library JAR indexing failed", e);
         }
     }
 

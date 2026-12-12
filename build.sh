@@ -19,5 +19,6 @@ javac --release 25 -cp "$OUT" -d "$TEST_OUT" @"$ROOT/build/test-sources.txt"
 echo "[3/4] Packaging standalone executable JAR..."
 jar --create --file "$ROOT/build/aether-loader.jar" --main-class aether.cli.AetherMain -C "$OUT" .
 
-echo "[4/4] Running integration tests and benchmark..."
+echo "[4/4] Running integration tests and 100-mod benchmark..."
 java -cp "$OUT:$TEST_OUT" aether.test.AetherLoaderTest
+java -cp "$OUT:$TEST_OUT" aether.bench.ModpackBenchmark
