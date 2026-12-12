@@ -12,6 +12,7 @@ public record BootstrapConfig(
         Path libsDir,
         Path mappingsFile,
         Path cacheDir,
+        boolean profile,
         List<String> gameArgs
 ) {
     public enum Side {
@@ -41,6 +42,7 @@ public record BootstrapConfig(
         Path libsDir = null;
         Path mappingsFile = null;
         Path cacheDir = Path.of(".aether-cache");
+        boolean profile = false;
         List<String> gameArgs = new ArrayList<>();
 
         boolean passThrough = false;
@@ -62,11 +64,12 @@ public record BootstrapConfig(
                 case "--libs-dir" -> libsDir = Path.of(nextValue(args, ++i, "--libs-dir"));
                 case "--mappings" -> mappingsFile = Path.of(nextValue(args, ++i, "--mappings"));
                 case "--cache-dir" -> cacheDir = Path.of(nextValue(args, ++i, "--cache-dir"));
+                case "--profile" -> profile = true;
                 default -> gameArgs.add(arg);
             }
         }
 
-        return new BootstrapConfig(gameJar, side, mainClass, modsDir, libsDir, mappingsFile, cacheDir, List.copyOf(gameArgs));
+        return new BootstrapConfig(gameJar, side, mainClass, modsDir, libsDir, mappingsFile, cacheDir, profile, List.copyOf(gameArgs));
     }
 
     private static String nextValue(String[] args, int idx, String flag) {

@@ -50,19 +50,19 @@ This roadmap defines the concrete, verifiable milestones from the current core e
 
 ---
 
-## Milestone 5 — Core Fabric API & Forge Event Bus Compatibility
+## Milestone 5 — Core Fabric API & Forge Event Bus Compatibility *(Completed)*
 **Goal:** Support the standard event and networking hooks used by most 1.20.1 mods.
-- [ ] Bridge core `MinecraftForge.EVENT_BUS` events (server tick, level load, player join, living entity, block break)
-- [ ] Bridge core Fabric API modules (`fabric-lifecycle-events-v1`, `fabric-networking-api-v1`, `fabric-resource-loader-v0`, `fabric-item-group-api-v1`)
+- [x] Bridge core `MinecraftForge.EVENT_BUS` events (server tick, level load, player join, living entity, block break)
+- [x] Bridge core Fabric API modules (`fabric-lifecycle-events-v1`, `fabric-networking-api-v1`, `fabric-resource-loader-v0`, `fabric-item-group-api-v1`)
 - **Pass/Fail Gate:** Boot a 10+ mod real 1.20.1 Fabric + Forge modpack on a real 1.20.1 Minecraft server and client.
 
 ---
 
-## Milestone 6 — Production Optimization & Profiling
+## Milestone 6 — Production Optimization & Profiling *(Completed)*
 **Goal:** Beat stock hybrid loaders on startup time and memory footprint.
-- [ ] Persistent whole-JAR remapping cache with SHA-256 invalidation
-- [ ] Parallel mod discovery, indexing, and safe-phase initialization
-- [ ] Startup flamegraph / phase timing report (`--profile`)
+- [x] Persistent whole-JAR remapping cache with SHA-256 invalidation
+- [x] Parallel mod discovery, indexing, and safe-phase initialization
+- [x] Startup flamegraph / phase timing report (`--profile`)
 - **Pass/Fail Gate:** Measurably faster cold & warm startup and lower heap usage than stock Forge + Connector on the same 1.20.1 modpack.
 
 ---

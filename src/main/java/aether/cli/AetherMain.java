@@ -2,6 +2,7 @@ package aether.cli;
 
 import aether.AetherLauncher;
 import aether.BootstrapConfig;
+import aether.core.profile.StartupProfiler;
 
 public final class AetherMain {
 
@@ -13,11 +14,15 @@ public final class AetherMain {
         BootstrapConfig config = BootstrapConfig.parseArgs(args);
         AetherLauncher launcher = new AetherLauncher();
         AetherLauncher.BootReport report = launcher.launchGame(config);
-        System.out.printf("[Aether] Booted %d mods (%d classes indexed, %d remapped) in %.2f ms%n",
-                report.loadedMods().size(),
-                report.indexedClasses(),
-                report.remappedClasses(),
-                (report.discoveryNanos() + report.indexNanos() + report.initNanos()) / 1_000_000.0);
+        if (config.profile()) {
+            System.out.print(StartupProfiler.formatReport(report));
+        } else {
+            System.out.printf("[Aether] Booted %d mods (%d classes indexed, %d remapped) in %.2f ms%n",
+                    report.loadedMods().size(),
+                    report.indexedClasses(),
+                    report.remappedClasses(),
+                    (report.discoveryNanos() + report.indexNanos() + report.initNanos()) / 1_000_000.0);
+        }
     }
 
     private static boolean hasHelpFlag(String[] args) {

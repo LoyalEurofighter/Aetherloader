@@ -105,7 +105,7 @@ public final class ModpackBenchmark {
         Files.writeString(mappingsFile, "tiny\t2\t0\tintermediary\tnamed\nc\tnet/minecraft/class_1\tnet/minecraft/Dummy\n");
 
         BootstrapConfig config = new BootstrapConfig(
-                null, BootstrapConfig.Side.CLIENT, null, modsDir, null, mappingsFile, cacheDir, List.of());
+                null, BootstrapConfig.Side.CLIENT, null, modsDir, null, mappingsFile, cacheDir, false, List.of());
         AetherLauncher launcher = new AetherLauncher();
 
         AetherLauncher.BootReport cold = launcher.launchGame(config);

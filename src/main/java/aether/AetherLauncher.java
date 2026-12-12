@@ -18,7 +18,10 @@ import aether.runtime.UnifiedRegistry;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.api.DedicatedServerModInitializer;
 import net.fabricmc.api.EnvType;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 
@@ -42,7 +45,7 @@ public final class AetherLauncher {
     ) {}
 
     public BootReport launch(Path modsDir, MappingTable mappings) throws Exception {
-        BootstrapConfig config = new BootstrapConfig(null, BootstrapConfig.Side.CLIENT, null, modsDir, null, null, null, List.of());
+        BootstrapConfig config = new BootstrapConfig(null, BootstrapConfig.Side.CLIENT, null, modsDir, null, null, null, false, List.of());
         return launchInternal(config, mappings);
     }
 
@@ -63,7 +66,11 @@ public final class AetherLauncher {
         ForgeEventBus.get().attachRuntime(registry, eventBus);
         EnvType envType = config.side() == BootstrapConfig.Side.SERVER ? EnvType.SERVER : EnvType.CLIENT;
         FabricLoader.getInstance().reset(envType);
-        FMLJavaModLoadingContext.get().attachBus(IEventBus.wrap(eventBus));
+        IEventBus forgeBus = IEventBus.wrap(eventBus);
+        FMLJavaModLoadingContext.get().attachBus(forgeBus);
+        MinecraftForge.attachBus(forgeBus);
+        ServerLifecycleEvents.attachBus(eventBus);
+        ServerTickEvents.attachBus(eventBus);
 
         long t0 = System.nanoTime();
         ModDiscovery discovery = new ModDiscovery();
