@@ -13,8 +13,23 @@ public record BootstrapConfig(
         Path mappingsFile,
         Path cacheDir,
         boolean profile,
-        List<String> gameArgs
+        List<String> gameArgs,
+        Path manifestFile,
+        Path nativesDir
 ) {
+    public BootstrapConfig(
+            Path gameJar,
+            Side side,
+            String mainClass,
+            Path modsDir,
+            Path libsDir,
+            Path mappingsFile,
+            Path cacheDir,
+            boolean profile,
+            List<String> gameArgs
+    ) {
+        this(gameJar, side, mainClass, modsDir, libsDir, mappingsFile, cacheDir, profile, gameArgs, null, null);
+    }
     public enum Side {
         CLIENT("net.minecraft.client.main.Main"),
         SERVER("net.minecraft.server.Main");
@@ -43,6 +58,8 @@ public record BootstrapConfig(
         Path mappingsFile = null;
         Path cacheDir = Path.of(".aether-cache");
         boolean profile = false;
+        Path manifestFile = null;
+        Path nativesDir = null;
         List<String> gameArgs = new ArrayList<>();
 
         boolean passThrough = false;
@@ -61,7 +78,9 @@ public record BootstrapConfig(
                 case "--side" -> side = Side.valueOf(nextValue(args, ++i, "--side").toUpperCase());
                 case "--main-class" -> mainClass = nextValue(args, ++i, "--main-class");
                 case "--mods-dir" -> modsDir = Path.of(nextValue(args, ++i, "--mods-dir"));
-                case "--libs-dir" -> libsDir = Path.of(nextValue(args, ++i, "--libs-dir"));
+                case "--libs-dir", "--libraries-dir" -> libsDir = Path.of(nextValue(args, ++i, "--libs-dir"));
+                case "--manifest" -> manifestFile = Path.of(nextValue(args, ++i, "--manifest"));
+                case "--natives-dir" -> nativesDir = Path.of(nextValue(args, ++i, "--natives-dir"));
                 case "--mappings" -> mappingsFile = Path.of(nextValue(args, ++i, "--mappings"));
                 case "--cache-dir" -> cacheDir = Path.of(nextValue(args, ++i, "--cache-dir"));
                 case "--profile" -> profile = true;
@@ -69,7 +88,7 @@ public record BootstrapConfig(
             }
         }
 
-        return new BootstrapConfig(gameJar, side, mainClass, modsDir, libsDir, mappingsFile, cacheDir, profile, List.copyOf(gameArgs));
+        return new BootstrapConfig(gameJar, side, mainClass, modsDir, libsDir, mappingsFile, cacheDir, profile, List.copyOf(gameArgs), manifestFile, nativesDir);
     }
 
     private static String nextValue(String[] args, int idx, String flag) {

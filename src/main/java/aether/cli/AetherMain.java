@@ -44,6 +44,8 @@ public final class AetherMain {
                     [--main-class <fqcn>] \\
                     [--mods-dir <dir>] \\
                     [--libs-dir <dir>] \\
+                    [--manifest <1.20.1.json>] \\
+                    [--natives-dir <dir>] \\
                     [--mappings <tiny-v2.tiny>] \\
                     [-- <pass-through minecraft args...>]
                 """);

@@ -1,18 +1,14 @@
 package aether.core.mixin;
 
 import aether.core.discovery.ModMetadata;
+import aether.core.json.JsonParser;
+import aether.core.mapping.ClassHierarchyGraph;
+import aether.core.mapping.MappingTable;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.lang.classfile.ClassFile;
-import java.lang.classfile.ClassModel;
-import java.lang.classfile.ClassTransform;
-import java.lang.classfile.CodeElement;
-import java.lang.classfile.CodeTransform;
-import java.lang.classfile.instruction.ReturnInstruction;
-import java.lang.constant.ClassDesc;
-import java.lang.constant.MethodTypeDesc;
 import java.nio.charset.StandardCharsets;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,7 +23,24 @@ public final class MixinEngine {
 
     public enum InjectionPoint {
         HEAD,
-        RETURN
+        TAIL,
+        RETURN,
+        INVOKE,
+        FIELD
+    }
+
+    public enum Kind {
+        INJECT,
+        REDIRECT,
+        MODIFY_ARG,
+        MODIFY_VARIABLE,
+        MODIFY_CONSTANT,
+        OVERWRITE,
+        ACCESSOR,
+        INVOKER,
+        WRAP_OPERATION,
+        WRAP_WITH_CONDITION,
+        MODIFY_EXPRESSION_VALUE
     }
 
     public record Hook(
@@ -35,16 +48,59 @@ public final class MixinEngine {
             String targetMethod,
             String targetDescriptor,
             InjectionPoint point,
+            Kind kind,
             String hookOwnerInternalName,
-            String hookMethodName
-    ) {}
+            String hookMethodName,
+            String hookMethodDescriptor,
+            boolean cancellable,
+            String atTargetOwner,
+            String atTargetName,
+            String atTargetDescriptor,
+            int argOrVarIndex,
+            int ordinal,
+            String constantMatch,
+            int priority
+    ) {
+        public Hook(
+                String targetClass,
+                String targetMethod,
+                String targetDescriptor,
+                InjectionPoint point,
+                String hookOwnerInternalName,
+                String hookMethodName
+        ) {
+            this(
+                    targetClass,
+                    targetMethod,
+                    targetDescriptor,
+                    point,
+                    Kind.INJECT,
+                    hookOwnerInternalName,
+                    hookMethodName,
+                    "()V",
+                    false,
+                    "",
+                    "",
+                    "",
+                    -1,
+                    -1,
+                    "",
+                    1000
+            );
+        }
+    }
 
     private static final Pattern HOOK_OBJECT = Pattern.compile("\\{([^{}]*)}", Pattern.DOTALL);
     private static final Pattern JSON_KV = Pattern.compile("\"([^\"]+)\"\\s*:\\s*\"([^\"]*)\"");
 
     private final ConcurrentHashMap<String, CopyOnWriteArrayList<Hook>> hooksByClass = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, String> overwriteClaims = new ConcurrentHashMap<>();
 
     public void loadMixinConfigs(List<ModMetadata> mods) throws IOException {
+        loadMixinConfigs(mods, null, null);
+    }
+
+    public void loadMixinConfigs(List<ModMetadata> mods, MappingTable mappings, ClassHierarchyGraph hierarchy) throws IOException {
         for (ModMetadata mod : mods) {
             if (mod.mixinConfigs().isEmpty()) {
                 continue;
@@ -59,13 +115,75 @@ public final class MixinEngine {
                     try (InputStream in = jar.getInputStream(entry)) {
                         json = new String(in.readAllBytes(), StandardCharsets.UTF_8);
                     }
-                    parseAndRegisterConfig(json);
+                    parseAndRegisterConfig(jar, json, mappings, hierarchy);
                 }
             }
         }
     }
 
-    private void parseAndRegisterConfig(String json) {
+    private void parseAndRegisterConfig(JarFile jar, String json, MappingTable mappings, ClassHierarchyGraph hierarchy) throws IOException {
+        if (json.contains("\"hooks\"")) {
+            parseLegacyHooksConfig(json);
+        }
+        Map<String, Object> root = JsonParser.parseObject(json);
+        String pkg = root.get("package") instanceof String p ? p.replace('.', '/') : "";
+        RefmapTable refmap = new RefmapTable();
+        if (root.get("refmap") instanceof String refmapPath) {
+            JarEntry refEntry = jar.getJarEntry(refmapPath);
+            if (refEntry != null) {
+                try (InputStream in = jar.getInputStream(refEntry)) {
+                    refmap = RefmapTable.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+                }
+            }
+        }
+        registerMixinList(jar, pkg, root.get("mixins"), refmap, mappings, hierarchy);
+        registerMixinList(jar, pkg, root.get("client"), refmap, mappings, hierarchy);
+        registerMixinList(jar, pkg, root.get("server"), refmap, mappings, hierarchy);
+    }
+
+    private void registerMixinList(
+            JarFile jar,
+            String pkg,
+            Object listObj,
+            RefmapTable refmap,
+            MappingTable mappings,
+            ClassHierarchyGraph hierarchy
+    ) throws IOException {
+        if (!(listObj instanceof List<?> list)) {
+            return;
+        }
+        for (Object item : list) {
+            if (!(item instanceof String clsName)) {
+                continue;
+            }
+            String rel = clsName.replace('.', '/');
+            String fullInternal = pkg.isEmpty() ? rel : pkg + "/" + rel;
+            JarEntry clsEntry = jar.getJarEntry(fullInternal + ".class");
+            if (clsEntry == null) {
+                clsEntry = jar.getJarEntry(rel + ".class");
+            }
+            if (clsEntry != null) {
+                try (InputStream in = jar.getInputStream(clsEntry)) {
+                    registerMixinClass(in.readAllBytes(), refmap, mappings, hierarchy);
+                }
+            }
+        }
+    }
+
+    public MixinProcessor.ParsedMixin registerMixinClass(
+            byte[] mixinClassBytes,
+            RefmapTable refmap,
+            MappingTable mappings,
+            ClassHierarchyGraph hierarchy
+    ) {
+        MixinProcessor.ParsedMixin parsed = MixinProcessor.processClassBytes(mixinClassBytes, refmap, mappings, hierarchy);
+        for (Hook h : parsed.hooks()) {
+            registerHook(h);
+        }
+        return parsed;
+    }
+
+    private void parseLegacyHooksConfig(String json) {
         int hooksIdx = json.indexOf("\"hooks\"");
         if (hooksIdx < 0) {
             return;
@@ -98,9 +216,15 @@ public final class MixinEngine {
     }
 
     public void registerHook(Hook hook) {
-        hooksByClass
-                .computeIfAbsent(hook.targetClass(), _ -> new CopyOnWriteArrayList<>())
-                .add(hook);
+        if (hook.kind() == Kind.OVERWRITE) {
+            String key = hook.targetClass() + "#" + hook.targetMethod() + hook.targetDescriptor();
+            String existing = overwriteClaims.putIfAbsent(key, hook.hookOwnerInternalName());
+            if (existing != null && !existing.equals(hook.hookOwnerInternalName())) {
+                throw new IllegalStateException("Mixin @Overwrite conflict on " + key + ": claimed by " + existing + " and " + hook.hookOwnerInternalName());
+            }
+        }
+        CopyOnWriteArrayList<Hook> list = hooksByClass.computeIfAbsent(hook.targetClass(), _ -> new CopyOnWriteArrayList<>());
+        list.add(hook);
     }
 
     public boolean hasHooks(String className) {
@@ -108,14 +232,25 @@ public final class MixinEngine {
         return hooks != null && !hooks.isEmpty();
     }
 
-    public String fingerprint(String className) {
+    public List<Hook> hooksFor(String className) {
         List<Hook> hooks = hooksByClass.get(className);
         if (hooks == null || hooks.isEmpty()) {
+            return List.of();
+        }
+        return hooks.stream()
+                .sorted(Comparator.comparingInt(Hook::priority))
+                .toList();
+    }
+
+    public String fingerprint(String className) {
+        List<Hook> hooks = hooksFor(className);
+        if (hooks.isEmpty()) {
             return "no-hooks";
         }
         StringBuilder sb = new StringBuilder();
         for (Hook h : hooks) {
-            sb.append(h.targetMethod()).append(h.targetDescriptor())
+            sb.append(h.kind()).append(':')
+                    .append(h.targetMethod()).append(h.targetDescriptor())
                     .append('@').append(h.point())
                     .append("->").append(h.hookOwnerInternalName()).append('#').append(h.hookMethodName()).append(';');
         }
@@ -123,59 +258,10 @@ public final class MixinEngine {
     }
 
     public byte[] transform(String className, byte[] classBytes) {
-        List<Hook> hooks = hooksByClass.get(className);
-        if (hooks == null || hooks.isEmpty()) {
+        List<Hook> hooks = hooksFor(className);
+        if (hooks.isEmpty()) {
             return classBytes;
         }
-
-        ClassFile cf = ClassFile.of();
-        ClassModel model = cf.parse(classBytes);
-
-        ClassTransform fullTransform = (classBuilder, classElement) -> {
-            if (classElement instanceof java.lang.classfile.MethodModel methodModel) {
-                String mName = methodModel.methodName().stringValue();
-                String mDesc = methodModel.methodType().stringValue();
-                List<Hook> matching = hooks.stream()
-                        .filter(h -> h.targetMethod().equals(mName) && h.targetDescriptor().equals(mDesc))
-                        .toList();
-                if (!matching.isEmpty()) {
-                    List<Hook> headHooks = matching.stream().filter(h -> h.point() == InjectionPoint.HEAD).toList();
-                    List<Hook> returnHooks = matching.stream().filter(h -> h.point() == InjectionPoint.RETURN).toList();
-
-                    CodeTransform methodCodeTransform = new CodeTransform() {
-                        private boolean headInjected = false;
-
-                        @Override
-                        public void accept(java.lang.classfile.CodeBuilder builder, CodeElement element) {
-                            if (!headInjected) {
-                                headInjected = true;
-                                for (Hook h : headHooks) {
-                                    builder.invokestatic(
-                                            ClassDesc.ofInternalName(h.hookOwnerInternalName()),
-                                            h.hookMethodName(),
-                                            MethodTypeDesc.ofDescriptor("()V")
-                                    );
-                                }
-                            }
-                            if (element instanceof ReturnInstruction) {
-                                for (Hook h : returnHooks) {
-                                    builder.invokestatic(
-                                            ClassDesc.ofInternalName(h.hookOwnerInternalName()),
-                                            h.hookMethodName(),
-                                            MethodTypeDesc.ofDescriptor("()V")
-                                    );
-                                }
-                            }
-                            builder.with(element);
-                        }
-                    };
-                    classBuilder.transformMethod(methodModel, java.lang.classfile.MethodTransform.transformingCode(methodCodeTransform));
-                    return;
-                }
-            }
-            classBuilder.with(classElement);
-        };
-
-        return cf.transformClass(model, fullTransform);
+        return MixinTransformer.transform(classBytes, hooks);
     }
 }

@@ -65,6 +65,7 @@ public final class AetherClassLoader extends ClassLoader implements Closeable {
             List<Callable<Void>> tasks = mods.stream()
                     .map(mod -> (Callable<Void>) () -> {
                         indexJar(mod.jarPath(), mod.id(), true);
+                        remapper.hierarchy().indexJar(mod.jarPath());
                         return null;
                     })
                     .toList();
@@ -77,8 +78,34 @@ public final class AetherClassLoader extends ClassLoader implements Closeable {
     }
 
     public void indexGameJar(Path gameJar) throws IOException {
-        if (gameJar != null) {
+        if (gameJar != null && Files.isRegularFile(gameJar)) {
             indexJar(gameJar, "minecraft", false);
+            remapper.hierarchy().indexJar(gameJar);
+        }
+    }
+
+    public void indexLibraryJars(List<Path> libraryJars) throws IOException {
+        if (libraryJars == null || libraryJars.isEmpty()) {
+            return;
+        }
+        List<Path> existing = libraryJars.stream()
+                .filter(p -> p != null && Files.isRegularFile(p))
+                .toList();
+        if (existing.isEmpty()) {
+            return;
+        }
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Callable<Void>> tasks = existing.stream()
+                    .map(jar -> (Callable<Void>) () -> {
+                        indexJar(jar, "lib:" + jar.getFileName(), false);
+                        return null;
+                    })
+                    .toList();
+            for (Future<Void> f : executor.invokeAll(tasks)) {
+                f.get();
+            }
+        } catch (Exception e) {
+            throw new IOException("Parallel manifest library JAR indexing failed", e);
         }
     }
 

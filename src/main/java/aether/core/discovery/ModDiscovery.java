@@ -1,5 +1,7 @@
 package aether.core.discovery;
 
+import aether.core.json.JsonParser;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.classfile.Annotation;
@@ -15,6 +17,7 @@ import java.util.Comparator;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -31,122 +34,203 @@ import java.util.stream.Stream;
 
 public final class ModDiscovery {
 
-    private static final Pattern JSON_STRING = Pattern.compile("\"([^\"]+)\"\\s*:\\s*\"([^\"]*)\"");
-    private static final Pattern JSON_MAIN_ENTRYPOINTS = Pattern.compile("\"main\"\\s*:\\s*\\[(.*?)]", Pattern.DOTALL);
-    private static final Pattern JSON_MIXINS_ARRAY = Pattern.compile("\"mixins\"\\s*:\\s*\\[(.*?)]", Pattern.DOTALL);
-    private static final Pattern JSON_DEPENDS_BLOCK = Pattern.compile("\"depends\"\\s*:\\s*\\{(.*?)}", Pattern.DOTALL);
-    private static final Pattern QUOTED_ITEM = Pattern.compile("\"([^\"]+)\"");
     private static final Pattern TOML_KV = Pattern.compile("^\\s*([A-Za-z0-9_.-]+)\\s*=\\s*\"([^\"]*)\"");
 
     public List<ModMetadata> discoverAndSort(Path modsDir) throws IOException {
-        if (!Files.isDirectory(modsDir)) {
+        return discoverAndSort(modsDir, null);
+    }
+
+    public List<ModMetadata> discoverAndSort(Path modsDir, Path jijExtractRoot) throws IOException {
+        if (modsDir == null || !Files.isDirectory(modsDir)) {
             return List.of();
         }
-        List<Path> jars;
+        List<Path> topLevelJars;
         try (Stream<Path> stream = Files.list(modsDir)) {
-            jars = stream
+            topLevelJars = stream
                     .filter(p -> p.getFileName().toString().endsWith(".jar"))
                     .sorted(Comparator.comparing(p -> p.getFileName().toString()))
                     .toList();
         }
+        if (topLevelJars.isEmpty()) {
+            return List.of();
+        }
 
+        Path extractBase = jijExtractRoot != null ? jijExtractRoot : Files.createTempDirectory("aether-jij");
         List<ModMetadata> discovered = new ArrayList<>();
+        List<ModMetadata> nestedDiscovered = new ArrayList<>();
+
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            List<Callable<ModMetadata>> tasks = jars.stream()
-                    .map(jar -> (Callable<ModMetadata>) () -> inspectJar(jar))
+            List<Callable<ModMetadata>> tasks = topLevelJars.stream()
+                    .map(jar -> (Callable<ModMetadata>) () -> inspectJar(jar, false))
                     .toList();
-            List<Future<ModMetadata>> futures = executor.invokeAll(tasks);
-            for (Future<ModMetadata> future : futures) {
+            for (Future<ModMetadata> future : executor.invokeAll(tasks)) {
                 ModMetadata meta = future.get();
                 if (meta != null) {
                     discovered.add(meta);
                 }
             }
+            List<Callable<List<ModMetadata>>> jijTasks = topLevelJars.stream()
+                    .map(jar -> (Callable<List<ModMetadata>>) () -> inspectNestedJars(jar, extractBase))
+                    .toList();
+            for (Future<List<ModMetadata>> future : executor.invokeAll(jijTasks)) {
+                nestedDiscovered.addAll(future.get());
+            }
         } catch (Exception e) {
             throw new IOException("Parallel mod discovery failed", e);
         }
 
-        return topologicalSort(discovered);
+        List<ModMetadata> all = new ArrayList<>(discovered);
+        all.addAll(nestedDiscovered);
+        return topologicalSort(all);
     }
 
-    private ModMetadata inspectJar(Path jarPath) throws IOException {
+    private List<ModMetadata> inspectNestedJars(Path parentJar, Path extractBase) throws IOException {
+        Path subDir = extractBase.resolve(stripExt(parentJar));
+        List<Path> extracted = JarInJarExtractor.extractNestedJars(parentJar, subDir);
+        List<ModMetadata> result = new ArrayList<>();
+        for (Path nested : extracted) {
+            ModMetadata meta = inspectJar(nested, true);
+            if (meta != null) {
+                result.add(meta);
+            }
+        }
+        return result;
+    }
+
+    private ModMetadata inspectJar(Path jarPath, boolean nested) throws IOException {
         try (JarFile jar = new JarFile(jarPath.toFile())) {
             JarEntry fabricJson = jar.getJarEntry("fabric.mod.json");
             if (fabricJson != null) {
-                return parseFabricMod(jar, fabricJson, jarPath);
+                return parseFabricMod(jar, fabricJson, jarPath, nested);
             }
             JarEntry neoforgeToml = jar.getJarEntry("META-INF/neoforge.mods.toml");
             if (neoforgeToml != null) {
-                return parseForgeMod(jar, neoforgeToml, jarPath, ModType.NEOFORGE);
+                return parseForgeMod(jar, neoforgeToml, jarPath, ModType.NEOFORGE, nested);
             }
             JarEntry forgeToml = jar.getJarEntry("META-INF/mods.toml");
             if (forgeToml != null) {
-                return parseForgeMod(jar, forgeToml, jarPath, ModType.FORGE);
+                return parseForgeMod(jar, forgeToml, jarPath, ModType.FORGE, nested);
+            }
+            if (nested) {
+                String fallbackId = "jij_" + stripExt(jarPath).replaceAll("[^A-Za-z0-9_]", "_");
+                return new ModMetadata(fallbackId, stripExt(jarPath), "1.0.0", ModType.FORGE, jarPath, List.of(), List.of(), List.of(), Map.of(), Map.of(), Map.of(), Map.of(), true);
             }
             return null;
         }
     }
 
-    private ModMetadata parseFabricMod(JarFile jar, JarEntry entry, Path jarPath) throws IOException {
+    private ModMetadata parseFabricMod(JarFile jar, JarEntry entry, Path jarPath, boolean nested) throws IOException {
         String content = readEntry(jar, entry);
-        Map<String, String> fields = new HashMap<>();
-        Matcher kv = JSON_STRING.matcher(content);
-        while (kv.find()) {
-            fields.putIfAbsent(kv.group(1), kv.group(2));
-        }
+        Map<String, Object> root = JsonParser.parseObject(content);
+
+        String id = root.get("id") instanceof String s ? s : stripExt(jarPath);
+        String name = root.get("name") instanceof String s ? s : id;
+        String version = root.get("version") instanceof String s ? s : "0.0.0";
 
         List<String> entrypoints = new ArrayList<>();
-        Matcher epMatcher = JSON_MAIN_ENTRYPOINTS.matcher(content);
-        if (epMatcher.find()) {
-            Matcher item = QUOTED_ITEM.matcher(epMatcher.group(1));
-            while (item.find()) {
-                entrypoints.add(item.group(1));
+        if (root.get("entrypoints") instanceof Map<?, ?> epMap) {
+            for (String key : List.of("main", "client", "server")) {
+                extractEntrypointList(epMap.get(key), entrypoints);
             }
         }
 
+        Map<String, String> depRanges = parseConstraintMap(root.get("depends"));
+        Map<String, String> breaksRanges = parseConstraintMap(root.get("breaks"));
+        Map<String, String> conflictsRanges = parseConstraintMap(root.get("conflicts"));
+
         List<String> dependencies = new ArrayList<>();
-        Matcher depMatcher = JSON_DEPENDS_BLOCK.matcher(content);
-        if (depMatcher.find()) {
-            Matcher depKv = JSON_STRING.matcher(depMatcher.group(1));
-            while (depKv.find()) {
-                String depId = depKv.group(1);
-                if (!depId.equals("minecraft") && !depId.equals("java") && !depId.equals("fabricloader")) {
-                    dependencies.add(depId);
-                }
+        for (String depId : depRanges.keySet()) {
+            if (!depId.equals("minecraft") && !depId.equals("java") && !depId.equals("fabricloader")) {
+                dependencies.add(depId);
             }
         }
 
         List<String> mixinConfigs = new ArrayList<>();
-        Matcher mixinMatcher = JSON_MIXINS_ARRAY.matcher(content);
-        if (mixinMatcher.find()) {
-            Matcher item = QUOTED_ITEM.matcher(mixinMatcher.group(1));
-            while (item.find()) {
-                mixinConfigs.add(item.group(1));
+        if (root.get("mixins") instanceof List<?> mixinsList) {
+            for (Object item : mixinsList) {
+                if (item instanceof String s) {
+                    mixinConfigs.add(s);
+                } else if (item instanceof Map<?, ?> m && m.get("config") instanceof String cfg) {
+                    mixinConfigs.add(cfg);
+                }
             }
         }
 
-        String id = fields.getOrDefault("id", stripExt(jarPath));
-        String name = fields.getOrDefault("name", id);
-        String version = fields.getOrDefault("version", "0.0.0");
-        return new ModMetadata(id, name, version, ModType.FABRIC, jarPath, List.copyOf(entrypoints), List.copyOf(dependencies), List.copyOf(mixinConfigs));
+        Map<String, String> adapters = new LinkedHashMap<>();
+        if (root.get("languageAdapters") instanceof Map<?, ?> adapterMap) {
+            for (Map.Entry<?, ?> e : adapterMap.entrySet()) {
+                adapters.put(String.valueOf(e.getKey()), String.valueOf(e.getValue()));
+            }
+        }
+
+        return new ModMetadata(
+                id,
+                name,
+                version,
+                ModType.FABRIC,
+                jarPath,
+                List.copyOf(entrypoints),
+                List.copyOf(dependencies),
+                List.copyOf(mixinConfigs),
+                Map.copyOf(depRanges),
+                Map.copyOf(breaksRanges),
+                Map.copyOf(conflictsRanges),
+                Map.copyOf(adapters),
+                nested
+        );
     }
 
-    private ModMetadata parseForgeMod(JarFile jar, JarEntry entry, Path jarPath, ModType type) throws IOException {
+    private static void extractEntrypointList(Object rawList, List<String> out) {
+        if (!(rawList instanceof List<?> list)) {
+            return;
+        }
+        for (Object item : list) {
+            if (item instanceof String s) {
+                out.add(s);
+            } else if (item instanceof Map<?, ?> m && m.get("value") instanceof String v) {
+                String adapter = m.get("adapter") instanceof String a ? a : "";
+                out.add(adapter.isEmpty() || adapter.equals("default") ? v : adapter + "::" + v);
+            }
+        }
+    }
+
+    private static Map<String, String> parseConstraintMap(Object rawObj) {
+        Map<String, String> map = new LinkedHashMap<>();
+        if (rawObj instanceof Map<?, ?> m) {
+            for (Map.Entry<?, ?> e : m.entrySet()) {
+                map.put(String.valueOf(e.getKey()), String.valueOf(e.getValue()));
+            }
+        }
+        return map;
+    }
+
+    private ModMetadata parseForgeMod(JarFile jar, JarEntry entry, Path jarPath, ModType type, boolean nested) throws IOException {
         String content = readEntry(jar, entry);
         String modId = null;
         String displayName = null;
         String version = "0.0.0";
         String mainClass = null;
         List<String> dependencies = new ArrayList<>();
+        Map<String, String> depRanges = new LinkedHashMap<>();
         boolean inDependencySection = false;
+        String pendingDepId = null;
+        String pendingRange = "*";
 
         for (String rawLine : content.split("\n")) {
             String line = rawLine.trim();
             if (line.startsWith("[[dependencies")) {
+                if (inDependencySection && pendingDepId != null) {
+                    depRanges.put(pendingDepId, pendingRange);
+                }
                 inDependencySection = true;
+                pendingDepId = null;
+                pendingRange = "*";
                 continue;
             }
             if (line.startsWith("[[mods]]")) {
+                if (inDependencySection && pendingDepId != null) {
+                    depRanges.put(pendingDepId, pendingRange);
+                }
                 inDependencySection = false;
                 continue;
             }
@@ -158,7 +242,10 @@ public final class ModDiscovery {
             String val = m.group(2);
             if (inDependencySection) {
                 if (key.equals("modId") && !val.equals("minecraft") && !val.equals("forge") && !val.equals("neoforge")) {
+                    pendingDepId = val;
                     dependencies.add(val);
+                } else if (key.equals("versionRange")) {
+                    pendingRange = val;
                 }
             } else {
                 switch (key) {
@@ -170,11 +257,14 @@ public final class ModDiscovery {
                 }
             }
         }
+        if (inDependencySection && pendingDepId != null) {
+            depRanges.put(pendingDepId, pendingRange);
+        }
 
         String id = modId != null ? modId : stripExt(jarPath);
         String name = displayName != null ? displayName : id;
         List<String> entrypoints = mainClass != null ? List.of(mainClass) : scanForForgeModClasses(jar);
-        return new ModMetadata(id, name, version, type, jarPath, entrypoints, List.copyOf(dependencies), List.of());
+        return new ModMetadata(id, name, version, type, jarPath, entrypoints, List.copyOf(dependencies), List.of(), Map.copyOf(depRanges), Map.of(), Map.of(), Map.of(), nested);
     }
 
     private List<String> scanForForgeModClasses(JarFile jar) throws IOException {
@@ -212,18 +302,52 @@ public final class ModDiscovery {
     private List<ModMetadata> topologicalSort(List<ModMetadata> mods) {
         Map<String, ModMetadata> byId = new HashMap<>();
         for (ModMetadata mod : mods) {
-            if (byId.put(mod.id(), mod) != null) {
+            ModMetadata existing = byId.get(mod.id());
+            if (existing == null) {
+                byId.put(mod.id(), mod);
+            } else if (existing.nestedJar() || mod.nestedJar()) {
+                if (SemVer.parse(mod.version()).compareTo(SemVer.parse(existing.version())) > 0 && !existing.nestedJar()) {
+                    byId.put(mod.id(), mod);
+                } else if (existing.nestedJar() && !mod.nestedJar()) {
+                    byId.put(mod.id(), mod);
+                } else if (existing.nestedJar() && mod.nestedJar() && SemVer.parse(mod.version()).compareTo(SemVer.parse(existing.version())) > 0) {
+                    byId.put(mod.id(), mod);
+                }
+            } else {
                 throw new IllegalStateException("Duplicate mod id detected: " + mod.id());
+            }
+        }
+
+        List<ModMetadata> uniqueMods = new ArrayList<>(byId.values());
+        uniqueMods.sort(Comparator.comparing(ModMetadata::id));
+
+        for (ModMetadata mod : uniqueMods) {
+            for (Map.Entry<String, String> e : mod.breaksRanges().entrySet()) {
+                ModMetadata target = byId.get(e.getKey());
+                if (target != null && SemVer.matches(target.version(), e.getValue())) {
+                    throw new IllegalStateException("Mod '" + mod.id() + "' breaks '" + target.id() + "' version " + target.version() + " (matches " + e.getValue() + ")");
+                }
+            }
+            for (Map.Entry<String, String> e : mod.conflictsRanges().entrySet()) {
+                ModMetadata target = byId.get(e.getKey());
+                if (target != null && SemVer.matches(target.version(), e.getValue())) {
+                    throw new IllegalStateException("Mod '" + mod.id() + "' conflicts with '" + target.id() + "' version " + target.version());
+                }
             }
         }
 
         Map<String, Integer> inDegree = new HashMap<>();
         Map<String, List<String>> dependents = new HashMap<>();
-        for (ModMetadata mod : mods) {
+        for (ModMetadata mod : uniqueMods) {
             inDegree.putIfAbsent(mod.id(), 0);
             for (String dep : mod.dependencies()) {
-                if (!byId.containsKey(dep)) {
+                ModMetadata depMeta = byId.get(dep);
+                if (depMeta == null) {
                     throw new IllegalStateException("Mod '" + mod.id() + "' requires missing dependency '" + dep + "'");
+                }
+                String reqRange = mod.dependencyRanges().getOrDefault(dep, "*");
+                if (!reqRange.startsWith("[") && !reqRange.startsWith("(") && !SemVer.matches(depMeta.version(), reqRange)) {
+                    throw new IllegalStateException("Mod '" + mod.id() + "' requires '" + dep + "' " + reqRange + " but found " + depMeta.version());
                 }
                 dependents.computeIfAbsent(dep, _ -> new ArrayList<>()).add(mod.id());
                 inDegree.merge(mod.id(), 1, Integer::sum);
@@ -231,13 +355,13 @@ public final class ModDiscovery {
         }
 
         Queue<String> ready = new ArrayDeque<>();
-        for (ModMetadata mod : mods) {
+        for (ModMetadata mod : uniqueMods) {
             if (inDegree.get(mod.id()) == 0) {
                 ready.add(mod.id());
             }
         }
 
-        List<ModMetadata> ordered = new ArrayList<>(mods.size());
+        List<ModMetadata> ordered = new ArrayList<>(uniqueMods.size());
         Set<String> visited = new HashSet<>();
         while (!ready.isEmpty()) {
             String current = ready.poll();
@@ -253,7 +377,7 @@ public final class ModDiscovery {
             }
         }
 
-        if (ordered.size() != mods.size()) {
+        if (ordered.size() != uniqueMods.size()) {
             throw new IllegalStateException("Circular mod dependency detected");
         }
         return ordered;
